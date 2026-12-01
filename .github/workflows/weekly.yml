@@ -152,6 +152,9 @@ jobs:
             !backend/data/raw/pfr_*/${{ steps.context.outputs.season }}.parquet
             backend/data/raw/ngs/*
             !backend/data/raw/ngs/*_${{ steps.context.outputs.season }}.parquet
+            backend/data/raw/awards/*/*
+            !backend/data/raw/awards/*/versions
+            !backend/data/raw/awards/*/${{ steps.context.outputs.season }}.*
           key: nfl-player-feeds-${{ steps.context.outputs.season }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             nfl-player-feeds-${{ steps.context.outputs.season }}-

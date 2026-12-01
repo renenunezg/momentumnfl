@@ -900,9 +900,13 @@ def run_position_traits(args) -> None:
     else:
         from datetime import UTC, datetime
 
+        from backend.awards import ingest
         from backend.players.pipeline import run_position_traits as score_season
 
         for season in args.seasons:
+            # Player value reads the two previous seasons' final WAR, whose
+            # schedules only position-traits-fit otherwise ingests.
+            ingest.ingest([season - 2, season - 1])
             scored = score_season(season, datetime.now(UTC))
             print(f"position traits {season}: {len(scored)} rows written")
 
