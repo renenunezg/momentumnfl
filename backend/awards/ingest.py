@@ -9,18 +9,18 @@ import pandas as pd
 
 from backend.config import RAW_DIR
 from backend.etl.store import write_parquet
-from backend.nflverse.data import normalize_teams
+from backend.nflverse.data import normalize_teams, retried
 
 
 def ingest(seasons: list[int], refresh: bool = False) -> None:
     for season in sorted(set(seasons)):
         loaders = {
-            "schedules": nflreadpy.load_schedules,
-            "rosters": nflreadpy.load_rosters,
-            "stats": nflreadpy.load_player_stats,
+            "schedules": retried(nflreadpy.load_schedules),
+            "rosters": retried(nflreadpy.load_rosters),
+            "stats": retried(nflreadpy.load_player_stats),
         }
         if season >= 2012:
-            loaders["snaps"] = nflreadpy.load_snap_counts
+            loaders["snaps"] = retried(nflreadpy.load_snap_counts)
         for name, loader in loaders.items():
             path = RAW_DIR / "awards" / name / f"{season}.parquet"
             manifest = path.with_suffix(".json")
