@@ -136,6 +136,25 @@ jobs:
           restore-keys: |
             nfl-players-v2-${{ hashFiles('backend/players/**/*.py') }}-${{ steps.context.outputs.season }}-
             nfl-players-v2-${{ hashFiles('backend/players/**/*.py') }}-
+      - name: Restore finished seasons' charting feeds
+        if: steps.context.outputs.active == 'true' && inputs.playoffs_only != true
+        uses: actions/cache@v4
+        with:
+          # player-sources downloads only the season files missing here, so
+          # caching finished seasons leaves it fetching the active season's
+          # instead of every season since 2016 (one truncated release download
+          # failed the 2026-12-01 run). A separate cache keeps the players
+          # cache's path list, which refresh.yml must match, unchanged.
+          path: |
+            backend/data/raw/ftn/*
+            !backend/data/raw/ftn/${{ steps.context.outputs.season }}.parquet
+            backend/data/raw/pfr_*/*
+            !backend/data/raw/pfr_*/${{ steps.context.outputs.season }}.parquet
+            backend/data/raw/ngs/*
+            !backend/data/raw/ngs/*_${{ steps.context.outputs.season }}.parquet
+          key: nfl-player-feeds-${{ steps.context.outputs.season }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            nfl-player-feeds-${{ steps.context.outputs.season }}-
       - name: Fit the position grade when no current frozen model exists
         if: steps.context.outputs.active == 'true' && inputs.playoffs_only != true
         shell: bash
