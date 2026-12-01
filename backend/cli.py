@@ -849,25 +849,31 @@ def _write_grade_evaluation(dev_seasons: list[int], validate: int) -> list[dict]
     return rows
 
 
+def _ensure_player_history(season: int) -> None:
+    """Every finished season's plays, awards inputs and charting feeds before
+    ``season`` that the grade fit and the weekly scoring read (the ratings
+    from the first development season, player value the two previous
+    seasons), downloading only what is missing on disk."""
+    from backend.awards import ingest
+    from backend.players.backtest import ensure_play_seasons
+    from backend.players.sources import ingest_player_sources
+
+    seasons = list(range(HISTORY_START_SEASON, season))
+    ensure_play_seasons(seasons)
+    ingest.ingest(seasons)
+    ingest_player_sources(seasons, refresh_latest=False)
+
+
 def run_position_traits(args) -> None:
     if args.command == "position-traits-fit":
-        from backend.awards import ingest
-        from backend.players.backtest import (
-            ensure_play_seasons,
-            run_backtest,
-            write_backtest,
-        )
+        from backend.players.backtest import run_backtest, write_backtest
 
-        seasons = list(range(HISTORY_START_SEASON, args.validate + 1))
-        ensure_play_seasons(seasons)
-        ingest.ingest(seasons)
+        _ensure_player_history(args.validate + 1)
         result = run_backtest(args.dev_seasons, args.validate, rebuild=args.rebuild)
         path = write_backtest(result, max(args.dev_seasons))
         print(f"position grade model written to {path}")
         from backend.players.ratings import fit_ratings
-        from backend.players.sources import ingest_player_sources
 
-        ingest_player_sources(seasons, refresh_latest=False)
         for position, model in fit_ratings(args.dev_seasons, args.validate).items():
             print(f"{position} rating model written to {model}")
     elif args.command == "grade-evaluation":
@@ -900,13 +906,10 @@ def run_position_traits(args) -> None:
     else:
         from datetime import UTC, datetime
 
-        from backend.awards import ingest
         from backend.players.pipeline import run_position_traits as score_season
 
         for season in args.seasons:
-            # Player value reads the two previous seasons' final WAR, whose
-            # schedules only position-traits-fit otherwise ingests.
-            ingest.ingest([season - 2, season - 1])
+            _ensure_player_history(season)
             scored = score_season(season, datetime.now(UTC))
             print(f"position traits {season}: {len(scored)} rows written")
 
