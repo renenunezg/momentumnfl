@@ -43,7 +43,10 @@ POSITION_TRAIT_COLUMNS = [
     "reliability",
     "points_above_replacement",
 ]
-GRADE_ROW, WAR_ROW, SPREAD_ROW = "grade", "war", "spread_value"
+GRADE_ROW, WAR_ROW, SPREAD_ROW, FORM_ROW = "grade", "war", "spread_value", "form"
+# Form compares a player's last few credited games with his whole season, so it
+# needs at least one earlier game to compare against (as momentumcfb's form).
+FORM_GAMES = 3
 
 
 def position_traits_artifact(season: int) -> tuple[str, ...]:
@@ -143,6 +146,66 @@ def war_rows(
     )
 
 
+def form_values(frames: pd.DataFrame, weeks: list[int]) -> pd.DataFrame:
+    """``athlete_id, week, value`` per player-week: adjusted EPA per credited game
+    over his last ``FORM_GAMES`` credited games through the week, less his mean per
+    credited game over the season through it. A player needs more than
+    ``FORM_GAMES`` credited games for a value."""
+    games = (
+        frames[frames["trait"].eq(EPA_TRAIT)]
+        .astype({"athlete_id": str})
+        .sort_values(["athlete_id", "model_week", "game_id"], kind="stable")
+    )
+    parts = []
+    for week in weeks:
+        through = games[games["model_week"].le(week)].groupby("athlete_id")
+        frame = pd.DataFrame(
+            {
+                "recent": through.tail(FORM_GAMES)
+                .groupby("athlete_id")["numerator"]
+                .mean(),
+                "season": through["numerator"].mean(),
+                "games": through.size(),
+            }
+        )
+        frame = frame[frame["games"].gt(FORM_GAMES)]
+        parts.append(
+            pd.DataFrame(
+                {
+                    "athlete_id": frame.index.astype(str),
+                    "week": week,
+                    "value": (frame["recent"] - frame["season"]).to_numpy(float),
+                }
+            )
+        )
+    if not parts:
+        return pd.DataFrame(columns=["athlete_id", "week", "value"])
+    return pd.concat(parts, ignore_index=True)
+
+
+def form_rows(snapshot: pd.DataFrame, frames: pd.DataFrame) -> pd.DataFrame:
+    """One ``form`` row per qualified credited player-week (``form_values``)."""
+    pool = snapshot[
+        snapshot["trait"].eq(EPA_TRAIT) & snapshot["qualified"].eq(True)
+    ].astype({"athlete_id": str})[["week", "athlete_id", "position_group"]]
+    weeks = sorted(int(w) for w in pool["week"].unique())
+    out = pool.merge(form_values(frames, weeks), on=["week", "athlete_id"]).merge(
+        _identity(snapshot), on=["week", "athlete_id", "position_group"], how="left"
+    )
+    if out.empty:
+        return pd.DataFrame()
+    out["percentile"] = _percentile(out["value"], [out["week"], out["position_group"]])
+    return out.assign(
+        trait=FORM_ROW,
+        kind="counted",
+        in_grade=False,
+        qualified=True,
+        uncertainty=np.nan,
+        reliability=np.nan,
+        points_above_replacement=np.nan,
+    )
+
+
 def spread_rows(snapshot: pd.DataFrame, as_of: datetime) -> pd.DataFrame:
     """One ``spread_value`` row per priced player-week: the points the team
     model's line gives up if he is ruled out of the next game. The absence
@@ -228,8 +291,8 @@ def value_rows(
 def score_snapshot(
     snapshot, model, credited, frames, projections, as_of: datetime
 ) -> pd.DataFrame:
-    """Trait rows plus the grade, war, spread value, player value and contract surplus
-    rows, in ``POSITION_TRAIT_COLUMNS``."""
+    """Trait rows plus the grade, war, form, spread value, player value and contract
+    surplus rows, in ``POSITION_TRAIT_COLUMNS``."""
     weighted = model.weights[model.weights["weight"].ne(0)]
     weighted_keys = set(zip(weighted["position_group"], weighted["trait"]))
     traits = snapshot.astype({"athlete_id": str}).copy()
@@ -249,6 +312,7 @@ def score_snapshot(
         traits,
         grade_rows(snapshot, model),
         war_scored,
+        form_rows(snapshot, frames),
         spread_rows(snapshot, as_of),
         value_rows(snapshot, model, war_scored),
     ]
@@ -318,7 +382,7 @@ def with_fitted_ratings(
     out: pd.DataFrame, season: int, as_of: datetime
 ) -> pd.DataFrame:
     """Replace the rated positions' trait and grade rows with the fitted ratings,
-    keeping their wins above replacement, spread value and contract value rows."""
+    keeping their wins above replacement, form, spread value and contract value rows."""
     from backend.players.ratings import RATED_POSITIONS, score_ratings
 
     weeks = sorted(int(w) for w in out["week"].unique())
@@ -331,7 +395,7 @@ def with_fitted_ratings(
     if rated.empty:
         return out
     keep = ~out["position_group"].isin(RATED_POSITIONS) | out["trait"].isin(
-        [WAR_ROW, SPREAD_ROW, value.PLAYER_VALUE_ROW, value.SURPLUS_ROW]
+        [WAR_ROW, FORM_ROW, SPREAD_ROW, value.PLAYER_VALUE_ROW, value.SURPLUS_ROW]
     )
     rated = rated.reindex(columns=out.columns)
     return pd.concat([out[keep], rated], ignore_index=True).sort_values(

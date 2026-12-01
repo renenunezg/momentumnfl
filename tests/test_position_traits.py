@@ -104,3 +104,37 @@ def test_contract_surplus_charges_the_acquirer_only_its_cash_and_cuts_when_cheap
     cash = np.array([[1.0, 3.0, 3.0], [1.0, 1.0, 0.0]])
     guaranteed = np.array([[1.0, 1.0, 0.0], [0.0, 0.0, 0.0]])
     assert np.allclose(fair_values(worth, cash, guaranteed, 0.0), [0.0, 4.0])
+
+
+def test_form_is_last_three_credited_games_less_season_mean_from_four_games():
+    from backend.players import EPA_TRAIT
+    from backend.players.pipeline import form_values
+
+    epa = {"hot": [0.0, 1.0, 2.0, 6.0, 7.0], "short": [5.0, 5.0, 5.0]}
+    frames = pd.DataFrame(
+        [
+            {
+                "athlete_id": athlete,
+                "game_id": f"g{week}",
+                "model_week": week,
+                "trait": EPA_TRAIT,
+                "numerator": value,
+            }
+            for athlete, values in epa.items()
+            for week, value in enumerate(values, start=1)
+        ]
+        + [  # another trait's frame never enters form
+            {
+                "athlete_id": "hot",
+                "game_id": "g5",
+                "model_week": 5,
+                "trait": "qb.other",
+                "numerator": 99.0,
+            }
+        ]
+    )
+    out = form_values(frames, [3, 4, 5]).set_index(["athlete_id", "week"])["value"]
+    # Three games is not enough; the four-game player is measured from week 4.
+    assert set(out.index) == {("hot", 4), ("hot", 5)}
+    assert out[("hot", 4)] == pytest.approx(3.0 - 2.25)
+    assert out[("hot", 5)] == pytest.approx(5.0 - 3.2)
