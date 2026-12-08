@@ -1,8 +1,11 @@
 """Per-play credit: which players a play belongs to and what it was worth.
 
-Offense: the passer takes a pass play, split in half with the receiver when one
-is tagged; an interception or a sack is the passer's alone; a carry (a scramble
-included) is the rusher's; a lost fumble is charged to the fumbler alone.
+Offense: the passer takes half of every pass play (targeted throw, throwaway,
+sack or interception), and a tagged non-interception receiver takes the other
+half (charging sacks, interceptions and throwaways at 1.0 while halving
+targeted passes doubled the weight of pass disasters and lowered quarterback
+reliability); a carry (a scramble included) is the rusher's; a lost fumble is
+charged to the fumbler alone.
 Defense: every defender the play tags for a sack, interception, pass defended,
 forced fumble, tackle for loss or quarterback hit shares the play's negative
 EPA equally, and so does a tackler on a play the offense lost EPA on (a stop).
@@ -150,12 +153,14 @@ def play_adjustments(plays: pd.DataFrame, games: pd.DataFrame) -> pd.DataFrame:
     return pd.concat(parts, ignore_index=True)
 
 
-def _rows(part: pd.DataFrame, athlete: pd.Series, role: str, share) -> pd.DataFrame:
+def _rows(
+    part: pd.DataFrame, athlete: pd.Series, role: str, share: float
+) -> pd.DataFrame:
     keep = athlete.notna()
     out = part.loc[keep, ["game_id", "play_id", "model_week", "is_competitive"]].copy()
     out["athlete_id"] = athlete[keep].astype(str).to_numpy()
     out["role"] = role
-    out["share"] = share[keep] if isinstance(share, pd.Series) else share
+    out["share"] = share
     return out
 
 
@@ -167,9 +172,8 @@ def offense_credit(plays: pd.DataFrame) -> pd.DataFrame:
     receiver_tagged = passes["receiver_player_id"].notna() & ~passes["interception"].eq(
         1
     )
-    passer_share = pd.Series(np.where(receiver_tagged, 0.5, 1.0), index=passes.index)
     parts = [
-        _rows(passes, passes["passer_player_id"], "passer", passer_share),
+        _rows(passes, passes["passer_player_id"], "passer", 0.5),
         _rows(
             passes[receiver_tagged],
             passes.loc[receiver_tagged, "receiver_player_id"],
