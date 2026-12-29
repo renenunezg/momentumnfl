@@ -4,6 +4,7 @@ import os
 
 import pandas as pd
 import pyarrow.parquet as pq
+from pyarrow.fs import LocalFileSystem
 
 from backend.config import PROCESSED_DIR, RAW_DIR
 
@@ -27,8 +28,14 @@ def write_parquet(df: pd.DataFrame, path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _read_parquet(path, columns: list[str] | None) -> pd.DataFrame:
+    # Let Arrow open the path itself. Its workers can outlive the last read
+    # and release a Python file handle during interpreter shutdown.
+    return pd.read_parquet(path, columns=columns, filesystem=LocalFileSystem())
+
+
 def read_raw(*parts: str, columns: list[str] | None = None) -> pd.DataFrame:
-    return pd.read_parquet(RAW_DIR.joinpath(*parts), columns=columns)
+    return _read_parquet(RAW_DIR.joinpath(*parts), columns)
 
 
 def write_processed(df: pd.DataFrame, *parts: str) -> None:
@@ -36,7 +43,7 @@ def write_processed(df: pd.DataFrame, *parts: str) -> None:
 
 
 def read_processed(*parts: str, columns: list[str] | None = None) -> pd.DataFrame:
-    return pd.read_parquet(PROCESSED_DIR.joinpath(*parts), columns=columns)
+    return _read_parquet(PROCESSED_DIR.joinpath(*parts), columns)
 
 
 def processed_names(*parts: str) -> list[str]:
@@ -51,10 +58,7 @@ def core_features_current(directory: str, season: int) -> bool:
     path = PROCESSED_DIR / directory / f"{season}.parquet"
     if not path.exists() or "feature_version" not in pq.read_schema(path).names:
         return False
-    # Read by path through pyarrow: pandas hands pyarrow a Python file object,
-    # and its worker threads can still be inside it when a fast command exits.
-    table = pq.read_table(path, columns=["feature_version"])
-    versions = table.column("feature_version").to_pandas()
+    versions = _read_parquet(path, ["feature_version"])["feature_version"]
     return not versions.empty and versions.eq(2).all()
 
 
